@@ -12,13 +12,18 @@ import FoundationModels
 //      pieces and ranked by how many of the question's words they share.
 //
 // A client's own system prompt (tool descriptions and the like) is replaced
-// by one fixed sentence.
+// by one fixed sentence. The session's instructions otherwise hold the user's
+// text only; the bridge's own remark goes in front of the question.
 
 /// Sent in place of a client's own system prompt.
 private let clientPromptStandIn = "You are a helpful assistant. No tools are available here, so answer directly in plain text."
 
-/// Tells the model that it is not looking at the whole conversation.
-private let partialContextNote = "Only part of the conversation and its attached text fit here. If the answer is not in the text you were given, say that you cannot find it instead of guessing."
+/// Tells the model that it is not looking at the whole conversation. It goes
+/// in front of the question and not into the instructions, where it competed
+/// with the user's own: a captured Qwen Code request was answered in the
+/// user's language, as their memory file asks, in 2 of 6 tries with a note
+/// after the user's instructions and in 12 of 12 with this one.
+private let partialContextNote = "[Note: parts of this conversation and its attached text were left out to fit. If something you are asked for was in a part that is missing, say that you cannot find it rather than guessing.]"
 
 /// Measured on macOS 27.2: a session's input is the token count of its
 /// instructions plus that of its prompt plus this much framing, and empty
@@ -62,6 +67,8 @@ private struct Source {
     var place: Place
     var text: String
     var pieces: Range<Int> = 0..<0
+    /// A system message of the user's own, said again after the question.
+    var isRepeated = false
 }
 
 private struct Piece {
@@ -105,9 +112,11 @@ func selectContext(_ conversation: Conversation, budget: Int) async throws -> (i
         return Source(place: place, text: text)
     }
     var sources: [Source] = []
+    var ownSystemMessages = Set<Int>()
     var replacedSystemPrompts = 0
     for text in conversation.systemParts {
         if estimate(text.utf8.count) <= clientPromptTokenFloor {
+            ownSystemMessages.insert(sources.count)
             sources.append(source(.system, text))
         } else {
             replacedSystemPrompts += 1
@@ -149,14 +158,26 @@ func selectContext(_ conversation: Conversation, budget: Int) async throws -> (i
 
     // The user's instructions: whole sources in order while they fit, then
     // the pieces of the others that have most to do with the question.
+    //
+    // The model stops obeying its instructions as the prompt grows: at the
+    // 2,000 tokens a cut-down request has, a rule that goes against the
+    // question ("reply with one word, whatever is asked") was followed in 3 of
+    // 9 tries from the instructions alone and in 9 of 9 when it was also said
+    // again after the question. So a system message that fits twice is sent
+    // twice, word for word.
     var instructionRoom = min(instructionTokenCeiling, room / 2)
     room -= instructionRoom
     var partial: [Int] = []
-    for source in sources {
+    for index in sources.indices {
+        let source = sources[index]
         if case .history = source.place { continue }
         let cost = source.pieces.reduce(0) { $0 + estimate(pieces[$1].bytes) }
+        if ownSystemMessages.contains(index), cost > 0, cost * 2 <= instructionRoom {
+            sources[index].isRepeated = true
+            instructionRoom -= cost
+        }
         if cost <= instructionRoom {
-            for index in source.pieces { keep(index, within: &instructionRoom) }
+            for piece in source.pieces { keep(piece, within: &instructionRoom) }
         } else {
             partial += source.pieces
         }
@@ -181,18 +202,20 @@ func selectContext(_ conversation: Conversation, budget: Int) async throws -> (i
         var instructionBlocks = replacedSystemPrompts > 0 ? [clientPromptStandIn] : []
         var turnLines: [String] = []
         var finalBlocks: [String] = []
+        var repeated: [String] = []
         for source in sources {
             guard let text = keptText(of: source, pieces: pieces) else { continue }
             switch source.place {
-            case .system: instructionBlocks.append(text)
+            case .system:
+                instructionBlocks.append(text)
+                if source.isRepeated && pieces[source.pieces].allSatisfy(\.kept) { repeated.append(text) }
             case .history(let role, _): turnLines.append("\(role == "assistant" ? "Assistant" : "User"): \(text)")
             case .leadingPart: finalBlocks.append(text)
             }
         }
-        instructionBlocks.append(partialContextNote)
-        finalBlocks.append(question)
+        finalBlocks += [partialContextNote, question]
         let instructions = instructionBlocks.joined(separator: "\n\n")
-        let final = finalBlocks.joined(separator: "\n")
+        let final = ([finalBlocks.joined(separator: "\n")] + repeated).joined(separator: "\n\n")
         if turnLines.isEmpty && lastRole == "user" { return (instructions, final) }
         turnLines.append("\(lastRole == "assistant" ? "Assistant" : "User"): \(final)")
         return (instructions, turnLines.joined(separator: "\n\n") + "\n\nReply to the last user message as the assistant.")
@@ -208,7 +231,7 @@ func selectContext(_ conversation: Conversation, budget: Int) async throws -> (i
             guard !keptOrder.isEmpty else {
                 throw APIError(
                     status: 400, type: "invalid_request_error", code: "context_length_exceeded",
-                    message: "The last part of the final message does not fit the --max-context-tokens budget on its own (\(sentTokens) tokens with the bridge's instructions, budget \(budget))."
+                    message: "The last part of the final message does not fit the --max-context-tokens budget on its own (\(sentTokens) tokens with the bridge's note, budget \(budget))."
                 )
             }
             var excess = (sentTokens - budget) * 23 / 20
@@ -242,7 +265,7 @@ func selectContext(_ conversation: Conversation, budget: Int) async throws -> (i
             + (replacedSystemPrompts > 0 ? "; replaced \(replacedSystemPrompts) client system prompt(s) with a fixed sentence" : "")
             + "; selection took \(report.milliseconds) ms"
     )
-    return (result.instructions, result.prompt, report)
+    return (result.instructions.isEmpty ? nil : result.instructions, result.prompt, report)
 }
 
 /// The text a user wrote that a client wraps into its own system prompt:
