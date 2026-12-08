@@ -4,7 +4,7 @@ let opts: CLIOptions
 do {
     opts = try parseCLI(Array(CommandLine.arguments.dropFirst()))
 } catch {
-    FileHandle.standardError.write(Data("error: \(error)\n\n\(usageText)\n".utf8))
+    printError("\(error)\n\n\(usageText)")
     exit(2)
 }
 
@@ -34,7 +34,7 @@ case .prompt:
             exit(0)
         } catch {
             let apiError = mapError(error)
-            FileHandle.standardError.write(Data("error: \(apiError.message)\n".utf8))
+            printError(apiError.message)
             exit(1)
         }
     }
@@ -44,7 +44,7 @@ case .serve:
         let server = HTTPServer(config: opts.config)
         try server.run()
     } catch {
-        FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+        printError("\(error)")
         exit(1)
     }
 }
