@@ -39,16 +39,16 @@ func sendAll(_ fd: Int32, _ data: Data) throws {
     }
 }
 
-func sendJSONResponse(_ fd: Int32, status: Int, object: Any) throws {
+func sendJSONResponse(_ fd: Int32, status: Int, object: Any, extraHeaders: String = "") throws {
     let body = try JSONSerialization.data(withJSONObject: object)
     let reasons: [Int: String] = [200: "OK", 204: "No Content", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large", 422: "Unprocessable Entity", 429: "Too Many Requests", 500: "Internal Server Error", 503: "Service Unavailable"]
-    let header = "HTTP/1.1 \(status) \(reasons[status] ?? "OK")\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
+    let header = "HTTP/1.1 \(status) \(reasons[status] ?? "OK")\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\(extraHeaders)\r\n"
     try sendAll(fd, Data(header.utf8))
     try sendAll(fd, body)
 }
 
-func sendSSEHeaders(_ fd: Int32) throws {
-    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
+func sendSSEHeaders(_ fd: Int32, extraHeaders: String = "") throws {
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\(extraHeaders)\r\n"
     try sendAll(fd, Data(header.utf8))
 }
 
@@ -148,6 +148,11 @@ final class HTTPServer {
         logNotice("listening on http://127.0.0.1:\(config.port)/v1 (model: \(canonicalModelID))")
         if config.compactSystem { logNotice("--compact-system enabled: system instructions capped at 1024 chars") }
         if config.maxContextChars > 0 { logNotice("--max-context-chars \(config.maxContextChars) enabled") }
+        if #available(macOS 26.4, *), config.maxContextTokens > 0 {
+            logNotice("--max-context-tokens \(config.maxContextTokens) enabled")
+            // The first count in a process takes over a second; pay it now.
+            Task.detached { _ = try? await SystemLanguageModel.default.tokenCount(for: "warm-up") }
+        }
 
         let config = self.config
         let runner = self.runner
@@ -205,10 +210,11 @@ private func handleChat(fd: Int32, body: Data, config: BridgeConfig, runner: Mod
     let created = Int(Date().timeIntervalSince1970)
     var streamStarted = false
     do {
-        let request = try parseChatRequest(body, config: config)
+        let request = try await parseChatRequest(body, config: config)
         let responseModel = request.model
+        let selectionHeader = request.selection.map { "X-Context-Selection: \($0.headerValue)\r\n" } ?? ""
         if request.stream {
-            try sendSSEHeaders(fd)
+            try sendSSEHeaders(fd, extraHeaders: selectionHeader)
             streamStarted = true
             try sendSSEEvent(fd, object: chunkJSON(id: id, created: created, model: responseModel, delta: ["role": "assistant"], finishReason: nil))
             let usage = try await runner.stream(
@@ -228,7 +234,7 @@ private func handleChat(fd: Int32, body: Data, config: BridgeConfig, runner: Mod
                 temperature: request.temperature,
                 maxTokens: request.maxTokens
             )
-            try sendJSONResponse(fd, status: 200, object: completionJSON(id: id, created: created, model: responseModel, content: result.content, usage: result.usage))
+            try sendJSONResponse(fd, status: 200, object: completionJSON(id: id, created: created, model: responseModel, content: result.content, usage: result.usage), extraHeaders: selectionHeader)
         }
     } catch {
         let apiError = mapError(error)

@@ -40,6 +40,12 @@ case .prompt:
     }
     dispatchMain()
 case .serve:
+    if opts.config.maxContextTokens > 0 {
+        guard #available(macOS 26.4, *) else {
+            printError("--max-context-tokens needs macOS 26.4 or later to count tokens")
+            exit(1)
+        }
+    }
     do {
         let server = HTTPServer(config: opts.config)
         try server.run()

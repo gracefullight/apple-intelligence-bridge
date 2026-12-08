@@ -82,6 +82,8 @@ struct ChatRequest {
     var prompt: String
     var temperature: Double?
     var maxTokens: Int?
+    /// Set when --max-context-tokens had to leave part of the request out.
+    var selection: SelectionReport?
 }
 
 func messageParts(_ content: Any?) -> [String] {
@@ -96,7 +98,7 @@ func messageParts(_ content: Any?) -> [String] {
     return []
 }
 
-func parseChatRequest(_ body: Data, config: BridgeConfig) throws -> ChatRequest {
+func parseChatRequest(_ body: Data, config: BridgeConfig) async throws -> ChatRequest {
     let obj: Any
     do {
         obj = try JSONSerialization.jsonObject(with: body)
@@ -119,8 +121,43 @@ func parseChatRequest(_ body: Data, config: BridgeConfig) throws -> ChatRequest 
     if dict["tools"] != nil {
         logNotice("request carries 'tools'; Apple Intelligence tool calling is not bridged, ignoring")
     }
-    let (instructions, prompt) = try buildPrompt(messages: messages, config: config)
+    let conversation = try readConversation(messages)
+    if #available(macOS 26.4, *), config.maxContextTokens > 0 {
+        let fitted = try await selectContext(conversation, budget: config.maxContextTokens)
+        return ChatRequest(model: model, stream: stream, instructions: fitted.instructions, prompt: fitted.prompt, temperature: temperature, maxTokens: maxTokens, selection: fitted.report)
+    }
+    let (instructions, prompt) = try buildPrompt(conversation, config: config)
     return ChatRequest(model: model, stream: stream, instructions: instructions, prompt: prompt, temperature: temperature, maxTokens: maxTokens)
+}
+
+/// A chat request's messages, sorted into session instructions and turns.
+struct Conversation {
+    var systemParts: [String]
+    var turns: [(role: String, text: String)]
+    /// Text parts of the last turn; its text is these joined by newlines.
+    var finalParts: [String]
+}
+
+func readConversation(_ messages: [[String: Any]]) throws -> Conversation {
+    var systemParts: [String] = []
+    var turns: [(role: String, text: String)] = []
+    var finalParts: [String] = []
+    for message in messages {
+        let role = message["role"] as? String ?? "user"
+        let parts = messageParts(message["content"])
+        let text = parts.joined(separator: "\n")
+        if text.isEmpty { continue }
+        if role == "system" || role == "developer" {
+            systemParts.append(text)
+        } else {
+            turns.append((role, text))
+            finalParts = parts
+        }
+    }
+    guard !turns.isEmpty else {
+        throw APIError(status: 400, type: "invalid_request_error", code: "missing_user_message", message: "No user/assistant message with text content found.")
+    }
+    return Conversation(systemParts: systemParts, turns: turns, finalParts: finalParts)
 }
 
 /// A chat request's instructions and conversation while they are being cut
@@ -190,30 +227,11 @@ private struct PromptDraft {
     }
 }
 
-func buildPrompt(messages: [[String: Any]], config: BridgeConfig) throws -> (instructions: String?, prompt: String) {
-    var systemParts: [String] = []
-    var turns: [(role: String, text: String)] = []
-    var finalParts: [String] = []
-    for message in messages {
-        let role = message["role"] as? String ?? "user"
-        let parts = messageParts(message["content"])
-        let text = parts.joined(separator: "\n")
-        if text.isEmpty { continue }
-        if role == "system" || role == "developer" {
-            systemParts.append(text)
-        } else {
-            turns.append((role, text))
-            finalParts = parts
-        }
-    }
-    guard !turns.isEmpty else {
-        throw APIError(status: 400, type: "invalid_request_error", code: "missing_user_message", message: "No user/assistant message with text content found.")
-    }
-
+func buildPrompt(_ conversation: Conversation, config: BridgeConfig) throws -> (instructions: String?, prompt: String) {
     var draft = PromptDraft(
-        system: systemParts.isEmpty ? nil : systemParts.joined(separator: "\n\n"),
-        turns: turns,
-        finalParts: finalParts
+        system: conversation.systemParts.isEmpty ? nil : conversation.systemParts.joined(separator: "\n\n"),
+        turns: conversation.turns,
+        finalParts: conversation.finalParts
     )
     if config.compactSystem { draft.compactSystem() }
     if config.maxContextChars > 0 { try draft.fit(into: config.maxContextChars) }

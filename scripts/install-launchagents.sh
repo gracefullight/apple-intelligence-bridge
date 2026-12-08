@@ -4,8 +4,8 @@
 #   scripts/install-launchagents.sh [binary]
 #
 #   dev.gracefullight.apple-intelligence-bridge          port 11435, no flags (OpenCode2)
-#   dev.gracefullight.apple-intelligence-bridge.compact  port 11436, --compact-system
-#                                                        --max-context-chars 8000 (Qwen Code, Aside)
+#   dev.gracefullight.apple-intelligence-bridge.compact  port 11436, --max-context-tokens 2400
+#                                                        (Qwen Code, Aside)
 #
 # The binary (default: .build/release of this checkout) is copied to
 # ~/.local/bin, so cleaning or rebuilding the checkout does not break the
@@ -61,4 +61,4 @@ EOF
 }
 
 install_agent "$BASE" 11435
-install_agent "$BASE.compact" 11436 --compact-system --max-context-chars 8000
+install_agent "$BASE.compact" 11436 --max-context-tokens 2400

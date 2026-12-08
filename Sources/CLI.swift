@@ -131,10 +131,17 @@ func parseCLI(_ args: [String]) throws -> CLIOptions {
             let raw = try nextValue(arg)
             guard let n = Int(raw), n >= 0 else { throw CLIUsageError.invalidValue(arg, raw) }
             opts.config.maxContextChars = n
+        case "--max-context-tokens":
+            let raw = try nextValue(arg)
+            guard let n = Int(raw), n >= 0 else { throw CLIUsageError.invalidValue(arg, raw) }
+            opts.config.maxContextTokens = n
         case "--serve": opts.mode = .serve
         default: throw CLIUsageError.unknownFlag(arg)
         }
         i += 1
+    }
+    if opts.config.maxContextTokens > 0, opts.config.compactSystem || opts.config.maxContextChars > 0 {
+        throw CLIUsageError.conflict("--max-context-tokens replaces --compact-system and --max-context-chars; pass it without them")
     }
     return opts
 }
@@ -149,6 +156,7 @@ USAGE:
   apple-intelligence-bridge --prompt "<text>" [--system "<text>"]
   apple-intelligence-bridge [--port 11435] [--host 127.0.0.1]
                             [--compact-system] [--max-context-chars <n>]
+                            [--max-context-tokens <n>]
   apple-intelligence-bridge register <opencode2|qwen|aside|all> [--port <n>]
                             [--provider <id>] [--model <id>] [--set-default] [--dry-run]
   apple-intelligence-bridge unregister <opencode2|qwen|aside|all>
@@ -185,6 +193,10 @@ FLAGS:
   --host <host>            Bind host; only 127.0.0.1 / localhost are accepted
   --compact-system         Truncate system instructions to 1024 chars (logged to stderr)
   --max-context-chars <n>  Drop oldest history / trim system text to fit n chars (logged)
+  --max-context-tokens <n> Fit requests over n tokens into n by keeping the question and
+                           the user's instructions verbatim and the most relevant pieces
+                           of everything else, in one model call (logged, and reported in
+                           the X-Context-Selection response header); needs macOS 26.4
   --serve                  Start the HTTP bridge with defaults
   --version                Print version
   --help                   Show this help

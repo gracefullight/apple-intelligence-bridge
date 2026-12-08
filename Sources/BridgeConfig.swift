@@ -9,6 +9,7 @@ struct BridgeConfig: Sendable {
     var host: String = "127.0.0.1"
     var compactSystem = false
     var maxContextChars = 0
+    var maxContextTokens = 0
 }
 
 func logNotice(_ message: String) {
