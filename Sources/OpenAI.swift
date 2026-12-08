@@ -123,9 +123,76 @@ func parseChatRequest(_ body: Data, config: BridgeConfig) throws -> ChatRequest 
     return ChatRequest(model: model, stream: stream, instructions: instructions, prompt: prompt, temperature: temperature, maxTokens: maxTokens)
 }
 
+/// A chat request's instructions and conversation while they are being cut
+/// down to what the model can take.
+private struct PromptDraft {
+    var system: String?
+    var turns: [(role: String, text: String)]
+    /// Text parts of the last turn; its text is these joined by newlines.
+    var finalParts: [String]
+
+    var prompt: String {
+        if turns.count == 1 && turns[0].role == "user" { return turns[0].text }
+        let lines = turns.map { turn -> String in
+            let label = turn.role == "assistant" ? "Assistant" : "User"
+            return "\(label): \(turn.text)"
+        }
+        return lines.joined(separator: "\n\n") + "\n\nReply to the last user message as the assistant."
+    }
+
+    var size: Int { (system?.count ?? 0) + prompt.count }
+
+    mutating func compactSystem() {
+        guard let full = system, full.count > 1024 else { return }
+        system = String(full.prefix(1024)) + "\n[system prompt truncated by --compact-system]"
+        logNotice("--compact-system: system instructions truncated from \(full.count) to 1024 chars")
+    }
+
+    /// Sheds content, least valuable first, until the draft fits `budget`:
+    /// oldest turns, then leading parts of the last turn, then system text.
+    mutating func fit(into budget: Int) throws {
+        dropOldestTurns(toFit: budget)
+        dropLeadingPartsOfLastTurn(toFit: budget)
+        trimSystem(toFit: budget)
+        guard size <= budget else {
+            throw APIError(
+                status: 400, type: "invalid_request_error", code: "context_length_exceeded",
+                message: "Final user message alone exceeds the configured --max-context-chars budget (\(budget))."
+            )
+        }
+    }
+
+    private mutating func dropOldestTurns(toFit budget: Int) {
+        while size > budget && turns.count > 1 {
+            let dropped = turns.removeFirst()
+            logNotice("--max-context-chars: dropped oldest \(dropped.role) message (\(dropped.text.count) chars) to fit \(budget)-char budget")
+        }
+    }
+
+    /// Agent clients pack injected context and the actual request into one
+    /// multi-part message, request last. Only a last turn that could not fit
+    /// even without system text gives up its leading parts.
+    private mutating func dropLeadingPartsOfLastTurn(toFit budget: Int) {
+        guard prompt.count > budget else { return }
+        while size > budget && finalParts.count > 1 {
+            let dropped = finalParts.removeFirst()
+            turns[turns.count - 1].text = finalParts.joined(separator: "\n")
+            logNotice("--max-context-chars: dropped leading part of final message (\(dropped.count) chars) to fit \(budget)-char budget")
+        }
+    }
+
+    private mutating func trimSystem(toFit budget: Int) {
+        guard size > budget, let full = system else { return }
+        let keep = max(0, budget - prompt.count - 64)
+        guard keep < full.count else { return }
+        system = keep > 0 ? String(full.prefix(keep)) + "\n[system prompt truncated by --max-context-chars]" : nil
+        logNotice("--max-context-chars: system instructions trimmed to \(keep) chars to fit \(budget)-char budget")
+    }
+}
+
 func buildPrompt(messages: [[String: Any]], config: BridgeConfig) throws -> (instructions: String?, prompt: String) {
     var systemParts: [String] = []
-    var conversation: [(role: String, text: String)] = []
+    var turns: [(role: String, text: String)] = []
     var finalParts: [String] = []
     for message in messages {
         let role = message["role"] as? String ?? "user"
@@ -135,65 +202,22 @@ func buildPrompt(messages: [[String: Any]], config: BridgeConfig) throws -> (ins
         if role == "system" || role == "developer" {
             systemParts.append(text)
         } else {
-            conversation.append((role, text))
+            turns.append((role, text))
             finalParts = parts
         }
     }
-    guard !conversation.isEmpty else {
+    guard !turns.isEmpty else {
         throw APIError(status: 400, type: "invalid_request_error", code: "missing_user_message", message: "No user/assistant message with text content found.")
     }
 
-    var system = systemParts.isEmpty ? nil : systemParts.joined(separator: "\n\n")
-    if config.compactSystem, let s = system, s.count > 1024 {
-        system = String(s.prefix(1024)) + "\n[system prompt truncated by --compact-system]"
-        logNotice("--compact-system: system instructions truncated from \(s.count) to 1024 chars")
-    }
-
-    func render(_ entries: [(role: String, text: String)]) -> String {
-        if entries.count == 1 && entries[0].role == "user" { return entries[0].text }
-        let lines = entries.map { entry -> String in
-            let label = entry.role == "assistant" ? "Assistant" : "User"
-            return "\(label): \(entry.text)"
-        }
-        return lines.joined(separator: "\n\n") + "\n\nReply to the last user message as the assistant."
-    }
-
-    var entries = conversation
-    var prompt = render(entries)
-
-    let budget = config.maxContextChars
-    if budget > 0 {
-        while (system?.count ?? 0) + prompt.count > budget && entries.count > 1 {
-            let dropped = entries.removeFirst()
-            prompt = render(entries)
-            logNotice("--max-context-chars: dropped oldest \(dropped.role) message (\(dropped.text.count) chars) to fit \(budget)-char budget")
-        }
-        // Agent clients pack injected context and the actual request into one
-        // multi-part message, request last. When that message alone is over
-        // budget (previously always a 400), shed its leading parts instead.
-        if prompt.count > budget {
-            while (system?.count ?? 0) + prompt.count > budget && finalParts.count > 1 {
-                let dropped = finalParts.removeFirst()
-                entries[entries.count - 1].text = finalParts.joined(separator: "\n")
-                prompt = render(entries)
-                logNotice("--max-context-chars: dropped leading part of final message (\(dropped.count) chars) to fit \(budget)-char budget")
-            }
-        }
-        if (system?.count ?? 0) + prompt.count > budget, let s = system {
-            let keep = max(0, budget - prompt.count - 64)
-            if keep < s.count {
-                system = keep > 0 ? String(s.prefix(keep)) + "\n[system prompt truncated by --max-context-chars]" : nil
-                logNotice("--max-context-chars: system instructions trimmed to \(keep) chars to fit \(budget)-char budget")
-            }
-        }
-        if (system?.count ?? 0) + prompt.count > budget {
-            throw APIError(
-                status: 400, type: "invalid_request_error", code: "context_length_exceeded",
-                message: "Final user message alone exceeds the configured --max-context-chars budget (\(budget))."
-            )
-        }
-    }
-    return (system, prompt)
+    var draft = PromptDraft(
+        system: systemParts.isEmpty ? nil : systemParts.joined(separator: "\n\n"),
+        turns: turns,
+        finalParts: finalParts
+    )
+    if config.compactSystem { draft.compactSystem() }
+    if config.maxContextChars > 0 { try draft.fit(into: config.maxContextChars) }
+    return (draft.system, draft.prompt)
 }
 
 func errorJSON(_ error: APIError) -> [String: Any] {
