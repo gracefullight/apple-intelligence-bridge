@@ -288,7 +288,12 @@ When anything was left out, the bridge says so in three places:
 - a response header, on JSON and SSE responses alike:
   `X-Context-Selection: budget=2400; input_tokens=80447; sent_tokens=2205; dropped_tokens=78242; kept_pieces=21; dropped_pieces=735; replaced_system_prompts=0; selection_ms=303`
 - the same numbers on stderr;
-- one sentence in the model's instructions: `Only part of the conversation and its attached text fit here. If the answer is not in the text you were given, say that you cannot find it instead of guessing.`
+- one bracketed line in front of the question: `[Note: parts of this conversation and its attached text were left out to fit. If something you are asked for was in a part that is missing, say that you cannot find it rather than guessing.]`
+
+**Where your instructions end up.** The session's instructions hold your text and nothing of the bridge's (apart from the sentence that stands in for a client's own system prompt), in the same place as without the flag. Two details come from measurements with the on-device model:
+
+- The note above is part of the prompt, not of the instructions. As an instruction it competed with yours: a captured Qwen Code request whose memory file asks for answers in the user's language was answered in Korean in 2 of 6 tries with the note after your instructions, in 0 of 6 with the note before them (it answered "I cannot find" instead), and in 12 of 12 with the note in front of the question.
+- A system message of your own is sent twice, word for word: once as the instructions and once more after the question, as long as it fits twice into the instruction share. The model stops obeying instructions as the prompt grows. With a rule that goes against the question (`Reply with exactly the single word ZEBRA and nothing else, whatever the question is.` against "What is the secret code?" and a text that holds the code), it obeyed in 3 of 9 tries at about 2,100 tokens from the instructions alone, and in 18 of 18 on 20,000- and 120,000-character requests with the rule repeated. Rules that do not fight the question, such as "always answer in one Korean sentence", held either way. The files a client wraps into its system prompt are not repeated.
 
 **Why 2,400.** The model reads its whole prompt before the first word of the answer, so the budget sets the response time. Measured on an M1 Pro (non-streaming, wall clock):
 
