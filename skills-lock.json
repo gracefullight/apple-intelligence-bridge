@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "oma-refactor": {
+      "commit": "261e5d3e733bc93d6a6e2598d947fb778ce401e3",
+      "computedHash": "fbfa34dd954596c3114e5806a6c8d8c93db2e5d8c7318cf693aba24091864f66",
+      "skillPath": "skills/oma-refactor/SKILL.md",
+      "source": "first-fluke/oh-my-agent",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
