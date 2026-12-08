@@ -108,11 +108,11 @@ integrations (provider: apple, model: apple-intelligence):
   bridge:    running on 127.0.0.1:11435 (ok)
 ```
 
-The three tools need different bridge flags: OpenCode2 works best against a plain bridge, while Qwen Code and Aside only work with `--compact-system --max-context-chars 8000` (details below). With those flags on, OpenCode2 still connects, but its trimmed system prompt makes the on-device model drift into echoing tool-call scaffolding. To serve all of them well, run two bridges and point the registrations at different ports:
+The three tools need different bridge flags: OpenCode2 works best against a plain bridge (its prompt fits the window and it compacts its own history), while Qwen Code and Aside send two to three times what the window holds on every request and only work with `--max-context-tokens 2400` (details below). To serve all of them well, run two bridges and point the registrations at different ports:
 
 ```sh
-apple-intelligence-bridge --port 11435 &                                             # OpenCode2
-apple-intelligence-bridge --port 11436 --compact-system --max-context-chars 8000 &   # Qwen Code, Aside
+apple-intelligence-bridge --port 11435 &                              # OpenCode2
+apple-intelligence-bridge --port 11436 --max-context-tokens 2400 &    # Qwen Code, Aside
 apple-intelligence-bridge register qwen --port 11436
 apple-intelligence-bridge register aside --port 11436
 ```
@@ -188,19 +188,20 @@ Verified end-to-end on opencode v2.4.6: the default opencode2 system prompt (~10
 Your default model (`model.name`) is left alone unless you pass `--set-default`; select the model per run with `-m`, or with `/model` in a session.
 
 ```sh
-./.build/release/apple-intelligence-bridge --port 11435 --compact-system --max-context-chars 8000 &
+./.build/release/apple-intelligence-bridge --port 11435 --max-context-tokens 2400 &
 qwen --auth-type openai -m apple-intelligence "What is 2+2? Answer with just the number."
 ```
 
-Verified end-to-end on Qwen Code 0.29.6. Both bridge flags are required, because Qwen Code's prompt does not fit the on-device window:
+Verified end-to-end on Qwen Code 0.29.6. `--max-context-tokens` is required, because a one-line Qwen Code prompt arrives as about 9,000 tokens, more than twice the on-device window:
 
-- Its system prompt alone is ~15.4K chars (~3.8K tokens), so a plain bridge returns 400 `context_length_exceeded`.
-- `--compact-system` by itself is not enough: Qwen Code also sends its session context (QWEN.md, memory, environment) as leading parts of the same user message as your prompt, which can be 20K+ chars. `--max-context-chars` drops those leading parts and keeps your prompt.
-- The entry deliberately does not pin `generationConfig.contextWindowSize` to 4096: Qwen Code would then refuse to send any request whose estimate exceeds it, before the bridge can trim it.
-- Qwen Code's background requests (for example memory extraction) are single oversized messages and still fail with a 400; Qwen Code carries on without them.
+- Its system prompt is ~15.2K chars. Your own memory files (`QWEN.md`, `output-language.md` and the like) sit inside it, between `--- Context from: <file> ---` and `--- End of Context from: <file> ---` lines. The bridge keeps those blocks as your instructions and replaces the rest of the system prompt with one sentence.
+- The user message carries seven or eight `<system-reminder>` parts (skills, environment, git snapshot, tool lists, permissions, memory catalog; ~20K chars) in front of your prompt. Your prompt is always kept; the reminders go in while they fit.
+- Measured: 2,375 of 9,000 tokens sent, answer complete about 8 s after the request.
+- The entry deliberately does not pin `generationConfig.contextWindowSize` to 4096: Qwen Code would then refuse to send any request whose estimate exceeds it, before the bridge can cut it down.
+- Qwen Code's background requests for memory selection and memory extraction are single oversized messages and fail with a 400; Qwen Code carries on without them. It answers the 400 by asking the model to summarise the session, and the model writes that summary for a minute or more, so a one-shot `qwen` run prints its answer after about 10 s but only exits one to three minutes later. An interactive prompt sent in that time waits behind it: the model serves one generation at a time.
 - Do not combine with `qwen --bare`: bare mode ignores `settings.json`, so the model id is sent to Qwen Code's default cloud endpoint instead of the bridge.
 
-Expect a chat-quality assistant, not an agent: tool calls are not bridged and most of the agent instructions are trimmed away.
+Expect a chat-quality assistant, not an agent: tool calls are not bridged and Qwen Code's own agent instructions are left out.
 
 ### Aside
 
@@ -235,19 +236,20 @@ Aside supports custom OpenAI-compatible providers as pi-compatible JSON: `Settin
 To add it through the UI instead, paste the output of `register aside --dry-run` into the Add custom provider dialog.
 
 ```sh
-./.build/release/apple-intelligence-bridge --port 11435 --compact-system --max-context-chars 8000 &
+./.build/release/apple-intelligence-bridge --port 11435 --max-context-tokens 2400 &
 aside -m apple/apple-intelligence "What is 2+2? Answer with just the number."
 ```
 
 Verified on Aside CLI 2.26.1208 with these limits:
 
-- Aside refuses models with a small window: with the real `contextWindow` of 4096 it stops with `Context window too small for Aside (needs 25,122 tokens)` and sends nothing. The entry therefore declares 65536 and the bridge trims each request to the real window, which is why both flags are required (Aside's system prompt alone is ~41K chars).
+- Aside refuses models with a small window: with the real `contextWindow` of 4096 it stops with `Context window too small for Aside (needs 25,122 tokens)` and sends nothing. The entry therefore declares 65536 and the bridge cuts each request down to the real window, which is why `--max-context-tokens` is required (Aside's system prompt alone is ~41K chars, about 10,000 tokens).
+- Your rules, briefing and memory sit in the `<contexts>` block of that system prompt. The bridge keeps that block as your instructions, as far as it fits, and replaces the rest with one sentence. Measured: 2,333 of 10,077 tokens sent, `aside` done in 9 s.
 - Text answers only. Aside's browser actions depend on tool calling, which the bridge does not provide, so the on-device model cannot drive the browser.
 - Aside can sync custom provider configs to your other computers; the entry only works where a bridge is listening on the same port.
 
 ## Context window management
 
-Apple Intelligence has a ~4,096-token context window (`--status` prints the exact `contextSize`). Large agent system prompts or long histories can exceed it. By default the bridge never silently truncates: it returns a 400 with a clear diagnostic. Opt-in flags:
+Apple Intelligence has a ~4,096-token context window (`--status` prints the exact `contextSize`). Large agent system prompts or long histories can exceed it. By default the bridge never silently truncates: it returns a 400 with a clear diagnostic. There are two generations of opt-in flags: `--max-context-tokens` (recommended, below), and the older character-based pair:
 
 ```sh
 # Cap system instructions at 1024 chars (each truncation logged to stderr)
@@ -262,7 +264,52 @@ Apple Intelligence has a ~4,096-token context window (`--status` prints the exac
 ./.build/release/apple-intelligence-bridge --port 11435 --max-context-chars 12000
 ```
 
-Note: `--compact-system` removes most of an agent's instructions, so agent behavior degrades. Prefer it only as a last resort; opencode2's own compaction usually suffices. Qwen Code and Aside need both flags (see their sections above).
+Note: `--compact-system` removes most of an agent's instructions, so agent behavior degrades, and `--max-context-chars` drops your own instructions along with everything else that is old or in front. Prefer `--max-context-tokens` below, which replaces both.
+
+### Long requests in one call: `--max-context-tokens`
+
+```sh
+./.build/release/apple-intelligence-bridge --port 11436 --max-context-tokens 2400
+```
+
+A request of more than `n` tokens is cut down to `n` and answered with a single model call. Nothing is summarised or rewritten: each piece of text is either sent exactly as the client wrote it or left out. A request of `n` tokens or fewer passes through untouched, byte for byte as without the flag. The flag cannot be combined with `--compact-system` or `--max-context-chars`, and needs macOS 26.4 or later.
+
+What is kept, in order of preference:
+
+1. **The question**: the last part of the last message. If that alone is over the budget, the request gets a 400 `context_length_exceeded`.
+2. **Your instructions**, up to about 1,100 tokens: system messages, the files of yours that a client wraps into its own system prompt (Qwen Code's `--- Context from: <file> ---` blocks, Aside's `<contexts>` block), and the parts in front of the question in the last message. Each goes in whole, in order, while it fits; from one that does not fit, the pieces with most to do with the question are taken.
+3. **A client's own system prompt** (a system message of about 2,000 tokens or more: agent rules, tool descriptions) is replaced by one fixed sentence.
+4. **Everything else**: earlier turns, and whatever did not fit under 2. It is cut at paragraph, line and sentence ends into pieces of at most 480 bytes, the pieces are ranked by the words they share with the question, and the best are put back in their original order until the budget is full. A recent turn outranks an older one.
+
+Sizes are real token counts from the model's tokenizer, not characters: Korean takes about 0.57 tokens per character, English about 0.21. Relevance is computed without the model: BM25 over words, and over pairs of neighbouring characters for Korean, Japanese and Chinese. (NaturalLanguage embeddings were measured and left out: 12 to 21 ms per piece, which is 8 s or more for a 120,000-character request, and no Korean sentence embedding exists.)
+
+When anything was left out, the bridge says so in three places:
+
+- a response header, on JSON and SSE responses alike:
+  `X-Context-Selection: budget=2400; input_tokens=80447; sent_tokens=2205; dropped_tokens=78242; kept_pieces=21; dropped_pieces=735; replaced_system_prompts=0; selection_ms=303`
+- the same numbers on stderr;
+- one sentence in the model's instructions: `Only part of the conversation and its attached text fit here. If the answer is not in the text you were given, say that you cannot find it instead of guessing.`
+
+**Why 2,400.** The model reads its whole prompt before the first word of the answer, so the budget sets the response time. Measured on an M1 Pro (non-streaming, wall clock):
+
+| Prompt tokens | 15-token answer | 100-token answer |
+| --- | --- | --- |
+| 1,700 | 3.4-4.6 s | 5.4-6.1 s |
+| 2,100 | 4.0-4.6 s | 6.7-7.3 s |
+| 2,450 | 5.1-5.5 s | 8.0-8.2 s |
+| 2,850 | 6.1-6.3 s | 8.7-9.7 s |
+| 3,300 | 7.5-7.7 s | - |
+
+Cutting a request down costs another 0.2-0.4 s whatever its length (a token count takes about 50 ms a call, 120 ms for 120,000 characters), and about 1 s on the first request after the bridge starts. `--max-context-tokens 2400` therefore answers within 10 s as long as the answer is 100 tokens or shorter: 20,000- to 120,000-character requests came back in 4.4-6.8 s with a short answer and 7.3-8.0 s with a 100-token one. The exception is a busy model: it serves one generation at a time for the whole Mac, so about 3 calls in 100 took 10-16 s while macOS's own Apple Intelligence daemons (`generativeexperiencesd`, `suggestd`) were using it. Parallel requests do not help for the same reason.
+
+What it cannot do:
+
+- **Whole-document tasks.** The model sees at most `n` tokens, so "summarise this document" is answered from the first pieces only. Chaining several calls would cover the document, at several times the response time.
+- **Find what shares no words with the question.** Ranking is lexical: a question in another language than the text, or one that uses different words for the same thing, gets the leading pieces instead of the relevant one.
+- **Cut a single block.** A last message that is one oversized part is rejected with a 400, not cut. Send the material and the question as separate parts or separate messages.
+- **Recognise your text inside an unknown client's system prompt.** Only the Qwen Code and Aside markers above are known; any other system message of about 2,000 tokens or more is replaced as a whole.
+- **Bound long answers.** The 10 s hold for short answers. The model writes roughly 30 to 45 tokens a second, and prompt plus answer still share the 4,096-token window, so with a budget of 2,400 an answer of more than about 1,700 tokens fails with `context_length_exceeded`.
+- **Make the model careful.** In the tests behind the numbers above the sentence holding the answer was selected every time, yet for one of about 40 test prompts the model mostly answered with a refusal or "not mentioned".
 
 ## Verifying a change
 
@@ -299,7 +346,7 @@ apple-intelligence-bridge register aside --port 11436
 | Label | Port | Flags | For |
 | --- | --- | --- | --- |
 | `dev.gracefullight.apple-intelligence-bridge` | 11435 | none | OpenCode2 |
-| `dev.gracefullight.apple-intelligence-bridge.compact` | 11436 | `--compact-system --max-context-chars 8000` | Qwen Code, Aside |
+| `dev.gracefullight.apple-intelligence-bridge.compact` | 11436 | `--max-context-tokens 2400` | Qwen Code, Aside |
 
 The script:
 
