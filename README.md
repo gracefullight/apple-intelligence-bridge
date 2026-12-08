@@ -132,7 +132,7 @@ The bridge does not install any daemon. To keep it running, create `~/Library/La
   <key>Label</key><string>dev.gracefullight.apple-intelligence-bridge</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/gracefullight/workspace/apple-intelligence-bridge/.build/release/apple-intelligence-bridge</string>
+    <string>/path/to/apple-intelligence-bridge/.build/release/apple-intelligence-bridge</string>
     <string>--port</string><string>11435</string>
   </array>
   <key>RunAtLoad</key><true/>
