@@ -84,17 +84,20 @@ struct ChatRequest {
     var maxTokens: Int?
 }
 
-func messageText(_ content: Any?) -> String {
-    if let s = content as? String { return s }
+func messageParts(_ content: Any?) -> [String] {
+    if let s = content as? String { return [s] }
     if let parts = content as? [[String: Any]] {
-        let texts = parts.compactMap { part -> String? in
+        return parts.compactMap { part -> String? in
             guard let type = part["type"] as? String else { return nil }
             guard type == "text" || type == "input_text" else { return nil }
             return part["text"] as? String
         }
-        return texts.joined(separator: "\n")
     }
-    return ""
+    return []
+}
+
+func messageText(_ content: Any?) -> String {
+    messageParts(content).joined(separator: "\n")
 }
 
 func parseChatRequest(_ body: Data, config: BridgeConfig) throws -> ChatRequest {
@@ -127,14 +130,17 @@ func parseChatRequest(_ body: Data, config: BridgeConfig) throws -> ChatRequest 
 func buildPrompt(messages: [[String: Any]], config: BridgeConfig) throws -> (instructions: String?, prompt: String) {
     var systemParts: [String] = []
     var conversation: [(role: String, text: String)] = []
+    var finalParts: [String] = []
     for message in messages {
         let role = message["role"] as? String ?? "user"
-        let text = messageText(message["content"])
+        let parts = messageParts(message["content"])
+        let text = parts.joined(separator: "\n")
         if text.isEmpty { continue }
         if role == "system" || role == "developer" {
             systemParts.append(text)
         } else {
             conversation.append((role, text))
+            finalParts = parts
         }
     }
     guard !conversation.isEmpty else {
@@ -165,6 +171,17 @@ func buildPrompt(messages: [[String: Any]], config: BridgeConfig) throws -> (ins
             let dropped = entries.removeFirst()
             prompt = render(entries)
             logNotice("--max-context-chars: dropped oldest \(dropped.role) message (\(dropped.text.count) chars) to fit \(budget)-char budget")
+        }
+        // Agent clients pack injected context and the actual request into one
+        // multi-part message, request last. When that message alone is over
+        // budget (previously always a 400), shed its leading parts instead.
+        if prompt.count > budget {
+            while (system?.count ?? 0) + prompt.count > budget && finalParts.count > 1 {
+                let dropped = finalParts.removeFirst()
+                entries[entries.count - 1].text = finalParts.joined(separator: "\n")
+                prompt = render(entries)
+                logNotice("--max-context-chars: dropped leading part of final message (\(dropped.count) chars) to fit \(budget)-char budget")
+            }
         }
         if (system?.count ?? 0) + prompt.count > budget, let s = system {
             let keep = max(0, budget - prompt.count - 64)

@@ -1,7 +1,7 @@
 import Foundation
 import FoundationModels
 
-func runDiagnostics(smokeTest: Bool) async {
+func runDiagnostics(smokeTest: Bool, registration: RegistrationOptions) async {
     let os = ProcessInfo.processInfo.operatingSystemVersionString
     let model = SystemLanguageModel.default
     print("apple-intelligence-bridge \(bridgeVersion)")
@@ -34,6 +34,8 @@ func runDiagnostics(smokeTest: Bool) async {
         let rendered = pairs.map { "\($0.0)=\(caps.contains($0.1))" }.joined(separator: " ")
         print("capabilities: \(rendered)")
     }
+
+    await printIntegrationStatus(registration)
 
     if smokeTest {
         print("smoke test: sending one-shot prompt...")
