@@ -108,6 +108,15 @@ integrations (provider: apple, model: apple-intelligence):
   bridge:    running on 127.0.0.1:11435 (ok)
 ```
 
+The three tools need different bridge flags: OpenCode2 works best against a plain bridge, while Qwen Code and Aside only work with `--compact-system --max-context-chars 8000` (details below). With those flags on, OpenCode2 still connects, but its trimmed system prompt makes the on-device model drift into echoing tool-call scaffolding. To serve all of them well, run two bridges and point the registrations at different ports:
+
+```sh
+apple-intelligence-bridge --port 11435 &                                             # OpenCode2
+apple-intelligence-bridge --port 11436 --compact-system --max-context-chars 8000 &   # Qwen Code, Aside
+apple-intelligence-bridge register qwen --port 11436
+apple-intelligence-bridge register aside --port 11436
+```
+
 How the config files are handled:
 
 - Only the bridge's own entry is added, updated or removed. Every other provider, key and setting stays byte-for-byte as it was, including key order; nothing else in the file is printed.
