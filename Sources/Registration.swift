@@ -637,7 +637,3 @@ private func bridgeHealth(port: UInt16) async -> String {
     else { return "not running on \(address)" }
     return "running on \(address) (\(status))"
 }
-
-func printError(_ message: String) {
-    FileHandle.standardError.write(Data("error: \(message)\n".utf8))
-}
