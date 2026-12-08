@@ -96,10 +96,6 @@ func messageParts(_ content: Any?) -> [String] {
     return []
 }
 
-func messageText(_ content: Any?) -> String {
-    messageParts(content).joined(separator: "\n")
-}
-
 func parseChatRequest(_ body: Data, config: BridgeConfig) throws -> ChatRequest {
     let obj: Any
     do {

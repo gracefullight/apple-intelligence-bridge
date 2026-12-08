@@ -234,11 +234,10 @@ case .status, .diag:
 case .registration:
     exit(runRegistration(opts.registration))
 case .prompt:
-    let config = opts.config
     let prompt = opts.promptText ?? ""
     let system = opts.systemText
     Task.detached {
-        let runner = ModelRunner(config: config)
+        let runner = ModelRunner()
         do {
             let result = try await runner.complete(instructions: system, prompt: prompt, temperature: nil, maxTokens: nil)
             print(result.content)

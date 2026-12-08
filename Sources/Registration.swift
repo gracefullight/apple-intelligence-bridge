@@ -12,14 +12,6 @@ enum RegistrationTarget: String, CaseIterable {
     case qwen
     case aside
 
-    var label: String {
-        switch self {
-        case .opencode2: return "OpenCode2"
-        case .qwen: return "Qwen Code"
-        case .aside: return "Aside"
-        }
-    }
-
     static func parse(_ raw: String) -> [RegistrationTarget]? {
         switch raw.lowercased() {
         case "opencode2", "opencode": return [.opencode2]

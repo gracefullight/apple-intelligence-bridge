@@ -50,7 +50,6 @@ struct JSONObject {
     }
 
     var isEmpty: Bool { entries.isEmpty }
-    var keys: [String] { entries.map(\.key) }
 
     subscript(key: String) -> JSONValue? {
         get { entries.first { $0.key == key }?.value }

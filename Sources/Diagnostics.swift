@@ -39,7 +39,7 @@ func runDiagnostics(smokeTest: Bool, registration: RegistrationOptions) async {
 
     if smokeTest {
         print("smoke test: sending one-shot prompt...")
-        let runner = ModelRunner(config: BridgeConfig())
+        let runner = ModelRunner()
         let start = Date()
         do {
             let result = try await runner.complete(instructions: nil, prompt: "Reply with exactly: OK", temperature: nil, maxTokens: 16)

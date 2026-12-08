@@ -12,12 +12,6 @@ struct CompletionResult: Sendable {
 }
 
 actor ModelRunner {
-    private let config: BridgeConfig
-
-    init(config: BridgeConfig) {
-        self.config = config
-    }
-
     private func ensureAvailable() throws {
         switch SystemLanguageModel.default.availability {
         case .available:

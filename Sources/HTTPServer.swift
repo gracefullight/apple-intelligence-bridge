@@ -120,11 +120,10 @@ func readRequest(_ fd: Int32) throws -> HTTPRequest {
 
 final class HTTPServer {
     private let config: BridgeConfig
-    private let runner: ModelRunner
+    private let runner = ModelRunner()
 
     init(config: BridgeConfig) {
         self.config = config
-        self.runner = ModelRunner(config: config)
     }
 
     func run() throws {
@@ -205,10 +204,8 @@ private func handleChat(fd: Int32, body: Data, config: BridgeConfig, runner: Mod
     let id = "chatcmpl-" + UUID().uuidString.lowercased()
     let created = Int(Date().timeIntervalSince1970)
     var streamStarted = false
-    var model = canonicalModelID
     do {
         let request = try parseChatRequest(body, config: config)
-        model = request.model
         let responseModel = request.model
         if request.stream {
             try sendSSEHeaders(fd)
@@ -231,7 +228,7 @@ private func handleChat(fd: Int32, body: Data, config: BridgeConfig, runner: Mod
                 temperature: request.temperature,
                 maxTokens: request.maxTokens
             )
-            try sendJSONResponse(fd, status: 200, object: completionJSON(id: id, created: created, model: model, content: result.content, usage: result.usage))
+            try sendJSONResponse(fd, status: 200, object: completionJSON(id: id, created: created, model: responseModel, content: result.content, usage: result.usage))
         }
     } catch {
         let apiError = mapError(error)
