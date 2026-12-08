@@ -285,30 +285,36 @@ It starts its own bridge on a free port and needs Apple Intelligence to be avail
 - Supported languages are limited (see `--status`); unsupported languages return 400.
 - One generation at a time; concurrent HTTP requests queue on the actor.
 
-## Always-on (optional LaunchAgent)
+## Always-on (optional LaunchAgents)
 
-The bridge does not install any daemon. To keep it running, create `~/Library/LaunchAgents/dev.gracefullight.apple-intelligence-bridge.plist`:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.gracefullight.apple-intelligence-bridge</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/path/to/apple-intelligence-bridge/.build/release/apple-intelligence-bridge</string>
-    <string>--port</string><string>11435</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardErrPath</key><string>/tmp/apple-intelligence-bridge.log</string>
-</dict>
-</plist>
-```
+The bridge itself does not install any daemon. To keep the two bridges above running across logins and crashes, install them as per-user LaunchAgents:
 
 ```sh
-launchctl load ~/Library/LaunchAgents/dev.gracefullight.apple-intelligence-bridge.plist
+swift build -c release
+scripts/install-launchagents.sh
+apple-intelligence-bridge register qwen --port 11436
+apple-intelligence-bridge register aside --port 11436
+```
+
+| Label | Port | Flags | For |
+| --- | --- | --- | --- |
+| `dev.gracefullight.apple-intelligence-bridge` | 11435 | none | OpenCode2 |
+| `dev.gracefullight.apple-intelligence-bridge.compact` | 11436 | `--compact-system --max-context-chars 8000` | Qwen Code, Aside |
+
+The script:
+
+- copies the binary to `~/.local/bin/apple-intelligence-bridge`, so cleaning or rebuilding the checkout does not break the running services;
+- writes `~/Library/LaunchAgents/<label>.plist` with `RunAtLoad` and `KeepAlive`, logging to `~/Library/Logs/<label>.log` (launchd does not rotate it);
+- loads both with `launchctl bootstrap gui/$(id -u)`. Re-run it after a rebuild to update the binary and restart both.
+
+```sh
+# Check
+launchctl print gui/$(id -u)/dev.gracefullight.apple-intelligence-bridge | grep -E 'state|pid'
+curl -s http://127.0.0.1:11435/health; curl -s http://127.0.0.1:11436/health
+
+# Stop and unload (delete the two plists as well to keep them off after the next login)
+launchctl bootout gui/$(id -u)/dev.gracefullight.apple-intelligence-bridge
+launchctl bootout gui/$(id -u)/dev.gracefullight.apple-intelligence-bridge.compact
 ```
 
 ## License
