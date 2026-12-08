@@ -160,6 +160,40 @@ private func entryPreview(_ target: RegistrationTarget, _ opts: RegistrationOpti
     return JSONWriter().serialize(.object(root), trailingNewline: false)
 }
 
+/// Applies the requested edit to one tool's config and prints what happened.
+private func editConfig(of target: RegistrationTarget, at url: URL, _ opts: RegistrationOptions) throws {
+    let name = target.rawValue
+    let file = displayPath(url)
+    let registering = opts.action == .register
+    var document = try ConfigDocument.load(url)
+    let notes = try applyEdit(target, &document.root, opts, file: file)
+    let text = document.rendered()
+    let changed = text != document.originalText
+    if !changed {
+        print("\(name): \(registering ? "already registered" : "not registered"), nothing to do (\(notes.summary))")
+        print("  config: \(file)")
+    } else if opts.dryRun {
+        let verb = registering ? (document.exists ? "would register" : "would create config and register") : "would unregister"
+        print("\(name): \(verb) \(notes.summary) [dry run, nothing written]")
+        print("  config: \(file)")
+    } else {
+        let backup = try document.save(text)
+        print("\(name): \(registering ? "registered" : "unregistered") \(notes.summary)")
+        print("  config: \(file)" + (backup.map { " (backup: \($0.lastPathComponent))" } ?? " (created)"))
+    }
+    if changed, !document.isCanonicalLayout {
+        print("  note: \(file) was not in standard 2-space JSON layout; whitespace \(opts.dryRun ? "would be" : "was") normalized")
+    }
+    for warning in notes.warnings { print("  warning: \(warning)") }
+    if registering {
+        if opts.dryRun, let preview = entryPreview(target, opts) {
+            print("  entry:")
+            for line in preview.split(separator: "\n", omittingEmptySubsequences: false) { print("    \(line)") }
+        }
+        for hint in target.integration.usageHints(opts) { print("  \(hint)") }
+    }
+}
+
 /// Runs register/unregister for every requested target. Returns the process exit code.
 func runRegistration(_ opts: RegistrationOptions) -> Int32 {
     var failed = false
@@ -178,33 +212,7 @@ func runRegistration(_ opts: RegistrationOptions) -> Int32 {
             continue
         }
         do {
-            var document = try ConfigDocument.load(resolved.url)
-            let notes = try applyEdit(target, &document.root, opts, file: file)
-            let text = document.rendered()
-            let changed = text != document.originalText
-            if !changed {
-                print("\(name): \(registering ? "already registered" : "not registered"), nothing to do (\(notes.summary))")
-                print("  config: \(file)")
-            } else if opts.dryRun {
-                let verb = registering ? (document.exists ? "would register" : "would create config and register") : "would unregister"
-                print("\(name): \(verb) \(notes.summary) [dry run, nothing written]")
-                print("  config: \(file)")
-            } else {
-                let backup = try document.save(text)
-                print("\(name): \(registering ? "registered" : "unregistered") \(notes.summary)")
-                print("  config: \(file)" + (backup.map { " (backup: \($0.lastPathComponent))" } ?? " (created)"))
-            }
-            if changed, !document.isCanonicalLayout {
-                print("  note: \(file) was not in standard 2-space JSON layout; whitespace \(opts.dryRun ? "would be" : "was") normalized")
-            }
-            for warning in notes.warnings { print("  warning: \(warning)") }
-            if registering {
-                if opts.dryRun, let preview = entryPreview(target, opts) {
-                    print("  entry:")
-                    for line in preview.split(separator: "\n", omittingEmptySubsequences: false) { print("    \(line)") }
-                }
-                for hint in target.integration.usageHints(opts) { print("  \(hint)") }
-            }
+            try editConfig(of: target, at: resolved.url, opts)
         } catch {
             failed = true
             printError("\(name): \(error)")
