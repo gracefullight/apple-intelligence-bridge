@@ -91,6 +91,13 @@ apple-intelligence-bridge status [--port <n>] [--provider <id>] [--model <id>]
 | `--config <path>` | tool default | Edit this file instead (single target only) |
 | `--account <n>` | `0` | Aside account directory under `~/.aside/u` |
 
+```sh
+apple-intelligence-bridge register all             # add the bridge everywhere it can go
+apple-intelligence-bridge register qwen --dry-run  # preview the entry, write nothing
+apple-intelligence-bridge unregister aside         # remove the bridge entry from one tool
+apple-intelligence-bridge unregister all           # remove it everywhere
+```
+
 `all` covers every tool that is installed and skips the rest. `--status` and `status` print one line per tool plus whether the bridge is answering on the port:
 
 ```text
@@ -247,6 +254,19 @@ Apple Intelligence has a ~4,096-token context window (`--status` prints the exac
 ```
 
 Note: `--compact-system` removes most of an agent's instructions, so agent behavior degrades. Prefer it only as a last resort; opencode2's own compaction usually suffices. Qwen Code and Aside need both flags (see their sections above).
+
+## Verifying a change
+
+There is no unit-test target; `scripts/characterize.sh` snapshots the observable behaviour of a binary instead: CLI output, config edits on fixture files, and the shape of the HTTP and SSE responses.
+
+```sh
+scripts/characterize.sh .build/release/apple-intelligence-bridge /tmp/before
+# ...change and rebuild...
+scripts/characterize.sh .build/release/apple-intelligence-bridge /tmp/after
+diff -r /tmp/before /tmp/after   # empty when behaviour is unchanged
+```
+
+It starts its own bridge on a free port and needs Apple Intelligence to be available; your real configs are only read (`--dry-run`, `status`).
 
 ## Known caveats
 
