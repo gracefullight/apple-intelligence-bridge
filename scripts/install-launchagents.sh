@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Keep the two bridges from the README running as per-user LaunchAgents.
+# Keep the bridge running as per-user LaunchAgents, on the two ports that
+# tools are registered on.
 #
 #   scripts/install-launchagents.sh [binary]
 #
-#   dev.gracefullight.apple-intelligence-bridge          port 11435, no flags (OpenCode2)
-#   dev.gracefullight.apple-intelligence-bridge.compact  port 11436, --max-context-tokens 2400
-#                                                        (Qwen Code, Aside)
+#   dev.gracefullight.apple-intelligence-bridge          port 11435 (the default port of `register`)
+#   dev.gracefullight.apple-intelligence-bridge.compact  port 11436 (registrations made with --port 11436)
+#
+# Both run the same bridge with its defaults, which cut long requests down to
+# fit the model (--max-context-tokens).
 #
 # The binary (default: .build/release of this checkout) is copied to
 # ~/.local/bin, so cleaning or rebuilding the checkout does not break the
@@ -61,4 +64,4 @@ EOF
 }
 
 install_agent "$BASE" 11435
-install_agent "$BASE.compact" 11436 --max-context-tokens 2400
+install_agent "$BASE.compact" 11436

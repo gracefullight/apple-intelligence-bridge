@@ -290,7 +290,7 @@ normalize <"$WORK/server.log" >"$OUT/http-server-log.txt"
 
 # A plain server: startup log lines and the unbudgeted prompt path.
 PORT2="$(free_port)"
-"$BIN" --host localhost --port "$PORT2" 2>"$WORK/server2.log" &
+"$BIN" --host localhost --port "$PORT2" --max-context-tokens 0 2>"$WORK/server2.log" &
 SERVER_PID=$!
 for _ in $(seq 1 40); do
     curl -s -m 1 "http://127.0.0.1:$PORT2/health" >/dev/null 2>&1 && break

@@ -99,6 +99,7 @@ func parseCLI(_ args: [String]) throws -> CLIOptions {
         return try parseSubcommand(args)
     }
     var opts = CLIOptions()
+    var tokenBudget: Int?
     var i = 0
     func nextValue(_ flag: String) throws -> String {
         i += 1
@@ -134,14 +135,20 @@ func parseCLI(_ args: [String]) throws -> CLIOptions {
         case "--max-context-tokens":
             let raw = try nextValue(arg)
             guard let n = Int(raw), n >= 0 else { throw CLIUsageError.invalidValue(arg, raw) }
-            opts.config.maxContextTokens = n
+            tokenBudget = n
         case "--serve": opts.mode = .serve
         default: throw CLIUsageError.unknownFlag(arg)
         }
         i += 1
     }
-    if opts.config.maxContextTokens > 0, opts.config.compactSystem || opts.config.maxContextChars > 0 {
-        throw CLIUsageError.conflict("--max-context-tokens replaces --compact-system and --max-context-chars; pass it without them")
+    let usesCharacterFlags = opts.config.compactSystem || opts.config.maxContextChars > 0
+    if let tokenBudget {
+        if tokenBudget > 0, usesCharacterFlags {
+            throw CLIUsageError.conflict("--max-context-tokens replaces --compact-system and --max-context-chars; pass it without them")
+        }
+        opts.config.maxContextTokens = tokenBudget
+    } else if !usesCharacterFlags, #available(macOS 26.4, *) {
+        opts.config.maxContextTokens = defaultMaxContextTokens
     }
     return opts
 }
@@ -155,8 +162,8 @@ USAGE:
   apple-intelligence-bridge --diag
   apple-intelligence-bridge --prompt "<text>" [--system "<text>"]
   apple-intelligence-bridge [--port 11435] [--host 127.0.0.1]
-                            [--compact-system] [--max-context-chars <n>]
                             [--max-context-tokens <n>]
+                            [--compact-system] [--max-context-chars <n>]
   apple-intelligence-bridge register <opencode2|qwen|aside|all> [--port <n>]
                             [--provider <id>] [--model <id>] [--set-default] [--dry-run]
   apple-intelligence-bridge unregister <opencode2|qwen|aside|all>
@@ -191,12 +198,15 @@ FLAGS:
   --system <text>          System instructions for --prompt
   --port <port>            Start the HTTP bridge (default 11435, loopback only)
   --host <host>            Bind host; only 127.0.0.1 / localhost are accepted
-  --compact-system         Truncate system instructions to 1024 chars (logged to stderr)
-  --max-context-chars <n>  Drop oldest history / trim system text to fit n chars (logged)
   --max-context-tokens <n> Fit requests over n tokens into n by keeping the question and
                            the user's instructions verbatim and the most relevant pieces
                            of everything else, in one model call (logged, and reported in
-                           the X-Context-Selection response header); needs macOS 26.4
+                           the X-Context-Selection response header). Default \(defaultMaxContextTokens) on
+                           macOS 26.4 and later; 0 sends every request as it came
+  --compact-system         Older, instead of --max-context-tokens: truncate system
+                           instructions to 1024 chars (logged to stderr)
+  --max-context-chars <n>  Older, instead of --max-context-tokens: drop oldest history /
+                           trim system text to fit n chars (logged)
   --serve                  Start the HTTP bridge with defaults
   --version                Print version
   --help                   Show this help
