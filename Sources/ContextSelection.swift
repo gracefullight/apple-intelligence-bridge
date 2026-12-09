@@ -269,8 +269,8 @@ func selectContext(_ conversation: Conversation, budget: Int) async throws -> (i
 }
 
 /// The text a user wrote that a client wraps into its own system prompt:
-/// Qwen Code's memory files (QWEN.md and the like) and Aside's rules,
-/// briefing and memory.
+/// Qwen Code's memory files (QWEN.md and the like), Aside's rules, briefing
+/// and memory, and OpenCode2's instruction files (AGENTS.md, CLAUDE.md).
 private func userAuthoredBlocks(in text: String) -> [Substring] {
     var blocks: [Substring] = []
     var cursor = text.startIndex
@@ -282,6 +282,21 @@ private func userAuthoredBlocks(in text: String) -> [Substring] {
     }
     if let open = text.range(of: "<contexts>"), let close = text.range(of: "</contexts>", range: open.upperBound..<text.endIndex) {
         blocks.append(text[open.upperBound..<close.lowerBound])
+    }
+    // OpenCode2 puts each file under a line "Instructions from: <path>", a
+    // blank line between two files, and its date line after the last one.
+    let fileHeader = "Instructions from: "
+    cursor = text.startIndex
+    while let open = text.range(of: fileHeader, range: cursor..<text.endIndex) {
+        cursor = open.upperBound
+        guard open.lowerBound == text.startIndex || text[text.index(before: open.lowerBound)].isNewline,
+              let path = text.range(of: "\n", range: open.upperBound..<text.endIndex)
+        else { continue }
+        let rest = path.upperBound..<text.endIndex
+        let end = [text.range(of: "\n\n" + fileHeader, range: rest), text.range(of: "\n\nToday's date: ", range: rest)]
+            .compactMap { $0?.lowerBound }.min() ?? text.endIndex
+        blocks.append(text[path.upperBound..<end])
+        cursor = end
     }
     return blocks.sorted { $0.startIndex < $1.startIndex }
 }
