@@ -3,6 +3,13 @@ import Foundation
 private let openAICompatiblePackage = "@opencode/ai/providers/openai-compatible"
 
 /// OpenCode2: `providers.<provider>` in ~/.config/opencode/opencode.json (v2 schema).
+///
+/// The model entry declares no `limit` on purpose. OpenCode2 compacts a
+/// session once its own estimate reaches the declared window, and its Build
+/// agent's prompt and tool list alone are estimated above 4,096 tokens: with
+/// the real window declared it summarised a one-line question away before the
+/// first answer. Without a limit it never compacts by itself, and the bridge
+/// cuts each request down to fit.
 struct OpenCodeIntegration: Integration {
     func configLocation(_ opts: RegistrationOptions) -> (directory: URL, fileName: String) {
         let directory: URL
@@ -82,7 +89,10 @@ struct OpenCodeIntegration: Integration {
     }
 
     func usageHints(_ opts: RegistrationOptions) -> [String] {
-        ["start the bridge (\(opts.startCommand)), then: opencode2 run --model \(opts.provider)/\(opts.model) \"<prompt>\""]
+        [
+            "start the bridge (\(opts.startCommand)), then: opencode2 run --model \(opts.provider)/\(opts.model) \"<prompt>\"",
+            "the entry declares no context limit, so OpenCode2 does not compact the session by itself; the bridge cuts each request down to fit (--max-context-tokens, on by default)",
+        ]
     }
 
     private func isOwnProvider(_ entry: JSONObject) -> Bool {

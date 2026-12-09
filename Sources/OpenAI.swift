@@ -8,16 +8,22 @@ struct APIError: Error, Sendable {
     var message: String
 }
 
-func mapError(_ error: any Error) -> APIError {
+/// The model's window holds the prompt and the answer. `tokenBudget` is what
+/// the bridge cuts a prompt down to, 0 when it sends prompts as they came.
+private func contextWindowExceeded(_ window: String, tokenBudget: Int) -> APIError {
+    let message = tokenBudget > 0
+        ? "Prompt and answer together exceed Apple Intelligence's \(window); the prompt may take up to \(tokenBudget) tokens of it. Ask for a shorter answer, or start the bridge with a lower --max-context-tokens <n>."
+        : "Prompt exceeds Apple Intelligence's \(window). Shorten the conversation, or let the bridge cut long requests down to fit: --max-context-tokens <n> (macOS 26.4 or later)."
+    return APIError(status: 400, type: "invalid_request_error", code: "context_length_exceeded", message: message)
+}
+
+func mapError(_ error: any Error, tokenBudget: Int = 0) -> APIError {
     if let api = error as? APIError { return api }
 
     if #available(macOS 27.0, *), let e = error as? LanguageModelError {
         switch e {
         case .contextSizeExceeded(let ctx):
-            return APIError(
-                status: 400, type: "invalid_request_error", code: "context_length_exceeded",
-                message: "Prompt exceeds Apple Intelligence's context window (\(ctx.tokenCount) tokens > \(ctx.contextSize) token limit). Shorten the conversation, or start the bridge with --compact-system / --max-context-chars <n>."
-            )
+            return contextWindowExceeded("\(ctx.contextSize)-token context window (\(ctx.tokenCount) tokens needed)", tokenBudget: tokenBudget)
         case .rateLimited:
             return APIError(status: 429, type: "rate_limit_error", code: "rate_limited", message: "Apple Intelligence rate limit reached. Retry later.")
         case .guardrailViolation:
@@ -38,10 +44,7 @@ func mapError(_ error: any Error) -> APIError {
     if let e = error as? LanguageModelSession.GenerationError {
         switch e {
         case .exceededContextWindowSize:
-            return APIError(
-                status: 400, type: "invalid_request_error", code: "context_length_exceeded",
-                message: "Prompt exceeds Apple Intelligence's ~4096-token context window. Shorten the conversation, or start the bridge with --compact-system / --max-context-chars <n>."
-            )
+            return contextWindowExceeded("~4096-token context window", tokenBudget: tokenBudget)
         case .guardrailViolation:
             return APIError(status: 400, type: "invalid_request_error", code: "guardrail_violation", message: "Request blocked by Apple Intelligence safety guardrails.")
         case .unsupportedLanguageOrLocale:

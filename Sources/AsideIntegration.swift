@@ -6,8 +6,8 @@ private let completionsAPI = "openai-completions"
 /// Aside refuses any model whose declared window is below what its own agent
 /// prompt needs ("Context window too small for Aside (needs 25,122 tokens)"),
 /// which rules out the real 4,096-token window. The entry therefore declares
-/// this larger window and relies on the bridge's --compact-system and
-/// --max-context-chars flags to cut each request down to what the model fits.
+/// this larger window and relies on the bridge to cut each request down to
+/// what the model fits (--max-context-tokens, on by default).
 private let declaredContextWindow = 65_536
 
 /// Provider ids Aside reserves for its built-in providers and local presets.
@@ -106,8 +106,8 @@ struct AsideIntegration: Integration {
 
     func usageHints(_ opts: RegistrationOptions) -> [String] {
         [
-            "start the bridge (\(opts.startCommand) --compact-system --max-context-chars 8000), then pick \(opts.provider)/\(opts.model) in Aside or: aside -m \(opts.provider)/\(opts.model) \"<prompt>\"",
-            "both flags are needed: the entry declares a \(declaredContextWindow)-token window because Aside rejects smaller models, and the bridge trims each request to the real one",
+            "start the bridge (\(opts.startCommand)), then pick \(opts.provider)/\(opts.model) in Aside or: aside -m \(opts.provider)/\(opts.model) \"<prompt>\"",
+            "the entry declares a \(declaredContextWindow)-token window because Aside rejects smaller models; the bridge cuts each request down to the real one (--max-context-tokens, on by default)",
             "text answers only: Aside's browser actions need tool calling, which the bridge does not provide",
             "same entry via the UI: Settings > Models > Providers > Connect > Add custom provider (paste the JSON from --dry-run)",
         ]

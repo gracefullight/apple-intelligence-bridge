@@ -237,7 +237,7 @@ private func handleChat(fd: Int32, body: Data, config: BridgeConfig, runner: Mod
             try sendJSONResponse(fd, status: 200, object: completionJSON(id: id, created: created, model: responseModel, content: result.content, usage: result.usage), extraHeaders: selectionHeader)
         }
     } catch {
-        let apiError = mapError(error)
+        let apiError = mapError(error, tokenBudget: config.maxContextTokens)
         logNotice("chat request failed: [\(apiError.code)] \(apiError.message)")
         if streamStarted {
             try? sendSSEEvent(fd, object: errorJSON(apiError))

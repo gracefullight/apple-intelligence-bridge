@@ -81,8 +81,8 @@ struct QwenIntegration: Integration {
 
     func usageHints(_ opts: RegistrationOptions) -> [String] {
         [
-            "start the bridge (\(opts.startCommand) --compact-system --max-context-chars 8000), then: qwen --auth-type openai -m \(opts.model) \"<prompt>\"",
-            "both flags are needed: Qwen Code's system prompt and injected context exceed the on-device context window",
+            "start the bridge (\(opts.startCommand)), then: qwen --auth-type openai -m \(opts.model) \"<prompt>\"",
+            "Qwen Code's system prompt and injected context exceed the on-device context window; the bridge cuts each request down to fit (--max-context-tokens, on by default)",
         ]
     }
 
