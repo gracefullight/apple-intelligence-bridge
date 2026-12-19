@@ -382,4 +382,4 @@ launchctl bootout gui/$(id -u)/dev.gracefullight.apple-intelligence-bridge.compa
 
 ## License
 
-MIT
+MIT + NO CLAUDE License (MITNC-1.0) (see [LICENSE](LICENSE)).
